@@ -189,6 +189,16 @@ class UserPreferences internal constructor(
     var applyUltraHDR by bool("apply_ultra_hdr", false)  // 是否应用 Ultra HDR 策略
     var useP010 by bool("use_p010", false)
     var useP3ColorSpace by bool("use_p3_color_space", false)
+    // 细节变焦(DETAIL ZOOM): 照片流改用预览流用途,并按多帧堆栈输出。
+    var detailZoomEnabled by bool("detail_zoom_enabled", false)
+    // 细节变焦锐化强度: 0=关闭, 1=引擎默认强度, 2=两倍强度。
+    var detailZoomSharpening by float(
+        "detail_zoom_sharpening",
+        DetailZoomSettings.DEFAULT_SHARPENING,
+        normalize = { it.coerceIn(DetailZoomSettings.MIN_SHARPENING, DetailZoomSettings.MAX_SHARPENING) },
+    )
+    // 把细节变焦的采集参数写入应用日志,便于现场排查。
+    var detailZoomDebugLog by bool("detail_zoom_debug_log", false)
     var videoAudioInputId by string("video_audio_input_id", VIDEO_AUDIO_INPUT_AUTO)
     var videoTorchEnabled by bool("video_torch_enabled", false)
     var videoLensLockEnabled by bool("video_lens_lock_enabled", false)
@@ -945,4 +955,16 @@ internal object PreferenceKeys {
     val PREFERRED_MACRO_CAMERA_ID = stringPreferencesKey("preferred_macro_camera_id")
     val LOGICAL_CAMERA_BINDING_WHITELIST = stringPreferencesKey("logical_camera_binding_whitelist")
     val HIDDEN_FOCAL_LENGTHS = stringPreferencesKey("hidden_focal_lengths")
+}
+
+/**
+ * 细节变焦(DETAIL ZOOM)的参数域,设置界面与拍摄链路共用。
+ */
+object DetailZoomSettings {
+    /** 锐化强度下限:关闭锐化。 */
+    const val MIN_SHARPENING = 0f
+    /** 锐化强度上限:引擎默认强度的两倍。 */
+    const val MAX_SHARPENING = 2f
+    /** 默认锐化强度:引擎默认强度的一半。 */
+    const val DEFAULT_SHARPENING = 0.5f
 }

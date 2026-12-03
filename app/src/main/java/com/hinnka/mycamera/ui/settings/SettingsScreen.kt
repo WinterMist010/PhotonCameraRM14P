@@ -120,6 +120,7 @@ import com.hinnka.mycamera.BuildConfig
 import com.hinnka.mycamera.R
 import com.hinnka.mycamera.data.BackupCategory
 import com.hinnka.mycamera.data.BackupManager
+import com.hinnka.mycamera.data.DetailZoomSettings
 import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.camera.GridStyle
 import com.hinnka.mycamera.camera.CameraInfo
@@ -391,6 +392,9 @@ fun SettingsScreen(
     val useJpeg444Export by preferenceValue { it.useJpeg444Export }
     var useP010 by rememberPreference(UserPreferences::useP010)
     val useP3ColorSpace by preferenceValue { it.useP3ColorSpace }
+    var detailZoomEnabled by rememberPreference(UserPreferences::detailZoomEnabled)
+    var detailZoomSharpening by rememberPreference(UserPreferences::detailZoomSharpening)
+    var detailZoomDebugLog by rememberPreference(UserPreferences::detailZoomDebugLog)
     val ultraHdrGainMapEnabled by preferenceValue { it.ultraHdrGainMapEnabled }
     var useHdrScreenMode by rememberPreference(UserPreferences::useHdrScreenMode)
     val isPurchased by viewModel.isPurchased.collectAsState()
@@ -807,6 +811,9 @@ fun SettingsScreen(
     }
     var jpgMultiFrameDenoiseOutputScaleUi by remember(jpgMultiFrameDenoiseOutputScale) {
         mutableStateOf(MultiFrameConfig.normalizeOutputScale(jpgMultiFrameDenoiseOutputScale))
+    }
+    var detailZoomSharpeningUi by remember(detailZoomSharpening) {
+        mutableStateOf(detailZoomSharpening)
     }
     var hdrPlusFrameCountSliderValue by remember(hdrPlusFrameCount) {
         mutableStateOf(hdrPlusFrameCount.toFloat())
@@ -2074,6 +2081,53 @@ fun SettingsScreen(
                             )
                         }
 
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+
+                        SwitchSettingItem(
+                            title = stringResource(R.string.settings_detail_zoom),
+                            description = stringResource(R.string.settings_detail_zoom_description),
+                            checked = detailZoomEnabled,
+                            onCheckedChange = { detailZoomEnabled = it }
+                        )
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+
+                        val detailZoomSharpeningValueFormat = stringResource(
+                            R.string.settings_detail_zoom_sharpening_value
+                        )
+                        SliderSettingItem(
+                            title = stringResource(R.string.settings_detail_zoom_sharpening),
+                            description = stringResource(
+                                R.string.settings_detail_zoom_sharpening_description
+                            ),
+                            value = detailZoomSharpeningUi,
+                            valueRange = DetailZoomSettings.MIN_SHARPENING..DetailZoomSettings.MAX_SHARPENING,
+                            resetValue = DetailZoomSettings.DEFAULT_SHARPENING,
+                            onResetValue = { strength ->
+                                detailZoomSharpeningUi = strength
+                                detailZoomSharpening = strength
+                            },
+                            onValueChange = { strength ->
+                                detailZoomSharpeningUi = strength
+                            },
+                            onValueChangeFinished = {
+                                detailZoomSharpening = detailZoomSharpeningUi
+                            },
+                            valueTextFormatter = { strength ->
+                                String.format(
+                                    detailZoomSharpeningValueFormat,
+                                    (strength * 100f).roundToInt()
+                                )
+                            },
+                            enabled = detailZoomEnabled,
+                        )
+
                     }
                 }
 
@@ -3021,6 +3075,18 @@ fun SettingsScreen(
                                 tint = Color.White.copy(alpha = 0.6f)
                             )
                         }
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+
+                        SwitchSettingItem(
+                            title = stringResource(R.string.settings_detail_zoom_debug_log),
+                            description = stringResource(R.string.settings_detail_zoom_debug_log_description),
+                            checked = detailZoomDebugLog,
+                            onCheckedChange = { detailZoomDebugLog = it }
+                        )
 
                         if (!isGoogleFlavor) {
                             HorizontalDivider(

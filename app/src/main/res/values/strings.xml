@@ -1029,6 +1029,13 @@
     <string name="settings_use_p010_description">Enable 10-bit YUV output for better image data precision. Effective on supported devices when RAW is disabled.</string>
     <string name="settings_use_p3_color_space">P3 Color Space</string>
     <string name="settings_use_p3_color_space_description">Enable Display P3 output on supported devices. Default is off.</string>
+    <string name="settings_detail_zoom">Detail Zoom</string>
+    <string name="settings_detail_zoom_description">Experimental. Keeps the photo stream on the preview stream use case and stacks 8 frames per shot, so zoomed photos keep more fine detail. Capture is slower and photos are noisier before stacking.</string>
+    <string name="settings_detail_zoom_sharpening">Detail Zoom Sharpening</string>
+    <string name="settings_detail_zoom_sharpening_description">Sharpening strength applied to Detail Zoom photos. 100% is the default engine strength, 0% disables sharpening.</string>
+    <string name="settings_detail_zoom_sharpening_value">%1$d%%</string>
+    <string name="settings_detail_zoom_debug_log">Detail Zoom Diagnostics</string>
+    <string name="settings_detail_zoom_debug_log_description">Write Detail Zoom capture details (stream use case, zoom, request quality modes, frame count, ISO and exposure time) to the app log.</string>
     <string name="settings_ultra_hdr_gain_map">Ultra HDR</string>
     <string name="settings_ultra_hdr_gain_map_description">Generate Ultra HDR output for photos captured in Professional mode.</string>
     <string name="settings_screen_hdr">HDR Display</string>
