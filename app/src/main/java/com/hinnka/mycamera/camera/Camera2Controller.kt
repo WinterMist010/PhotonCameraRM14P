@@ -3907,7 +3907,10 @@ class Camera2Controller(private val context: Context) {
                 reader?.surface?.let { captureSurface ->
                     add(createOutputConfiguration(captureSurface).apply {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            ultraAttempt?.profile?.captureStreamUseCase?.let(::setStreamUseCase)
+                            // 专用 Ultra 会话的用途配置优先; 否则按细节变焦开关决定照片流用途。
+                            val streamUseCase = ultraAttempt?.profile?.captureStreamUseCase
+                                ?: detailZoomCaptureStreamUseCase()
+                            streamUseCase?.let(::setStreamUseCase)
                         }
                     })
                 }
@@ -4362,6 +4365,16 @@ class Camera2Controller(private val context: Context) {
                 )
             }
         }
+    }
+
+    /**
+     * 细节变焦要求的照片流用途(预览流)。设备未声明支持流用途或能力列表中不含该值时返回 null,
+     * 表示沿用默认的照片流用途。
+     */
+    private fun detailZoomCaptureStreamUseCase(): Long? {
+        if (!_state.value.detailZoomEnabled || !isStreamUseCaseSupported) return null
+        return CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW
+            .takeIf { availableStreamUseCases.contains(it) }
     }
 
     private fun applyInitialSessionParameters(
@@ -9486,6 +9499,12 @@ class Camera2Controller(private val context: Context) {
                             "aeLock=${baseRequest.get(CaptureRequest.CONTROL_AE_LOCK)} " +
                             "flashMode=${baseRequest.get(CaptureRequest.FLASH_MODE)}",
                     )
+                } else if (currentState.detailZoomEnabled) {
+                    PLog.i(
+                        TAG,
+                        "Detail zoom burst plan: zeroEvFrames=${requests.size} hdr=false " +
+                            "streamUseCase=preview",
+                    )
                 } else if (currentState.isJpgMaxEnabled) {
                     PLog.i(
                         TAG,
@@ -10203,6 +10222,37 @@ class Camera2Controller(private val context: Context) {
 
     fun setUseP3ColorSpace(enabled: Boolean) {
         _state.value = _state.value.copy(useP3ColorSpace = enabled)
+    }
+
+    /**
+     * 设置细节变焦。
+     *
+     * 照片流的流用途属于会话配置,因此开关变化时需要重建预览会话(仅在照片模式且会话已建立时);
+     * 拍摄链路本身只依赖 [CameraState.detailZoomEnabled]。
+     */
+    fun setDetailZoomEnabled(enabled: Boolean) {
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            handler.post { setDetailZoomEnabled(enabled) }
+            return
+        }
+        if (_state.value.detailZoomEnabled == enabled) return
+
+        PLog.i(
+            TAG,
+            "setDetailZoomEnabled: $enabled, streamUseCase=" +
+                (detailZoomCaptureStreamUseCase() ?: "unavailable")
+        )
+        _state.value = _state.value.copy(detailZoomEnabled = enabled)
+
+        if (_state.value.captureMode == CaptureMode.PHOTO &&
+            cameraDevice != null &&
+            previewSurface != null &&
+            ultraHighResolutionAttempt == null
+        ) {
+            PLog.i(TAG, "Recreating preview session for detail zoom: $enabled")
+            createPreviewSession(openGeneration = cameraOpenGeneration)
+        }
     }
 
     fun setLocation(latitude: Double?, longitude: Double?) {

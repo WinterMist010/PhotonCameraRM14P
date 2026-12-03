@@ -387,6 +387,8 @@ data class CameraState(
     val ultraHighResolutionFrameCount: Int = MultiFrameConfig.DEFAULT_ULTRA_HIGH_RESOLUTION_FRAME_COUNT,
     val rawCfaCorrectionModes: Map<String, String> = emptyMap(),
     val multiFrameOutputScale: Float? = null,
+    // 细节变焦: 照片流使用预览流用途, 并按固定帧数堆栈输出。
+    val detailZoomEnabled: Boolean = false,
     val jpgMultiFrameDenoiseFrameCount: Int = MultiFrameConfig.DEFAULT_DENOISE_FRAME_COUNT,
     val hdrPlusFrameCount: Int = MultiFrameConfig.DEFAULT_HDR_PLUS_FRAME_COUNT,
     val hdrPlusMergeMode: MgcRawMaxMode = MgcRawMaxMode.DEFAULT,
@@ -444,6 +446,8 @@ data class CameraState(
     companion object {
         const val MAX_PHOTO_PREVIEW_SHUTTER_SPEED_NS = 1_000_000_000L / 15
         const val MAX_VIDEO_MANUAL_SHUTTER_SPEED_NS = 1_000_000_000L / 6
+        // 细节变焦固定帧数: 多帧堆栈的输入帧数。
+        const val DETAIL_ZOOM_FRAME_COUNT = 8
     }
 
     /**
@@ -453,7 +457,7 @@ data class CameraState(
         get() = isIsoAuto && isShutterSpeedAuto && isApertureAuto
 
     val isMultiFrameEnabled: Boolean
-        get() = if (ultraHighResolutionEnabled) {
+        get() = detailZoomEnabled || (if (ultraHighResolutionEnabled) {
             normalizedUltraHighResolutionFrameCount > 1
         } else {
             multiFrameOutputScale != null &&
@@ -498,6 +502,7 @@ data class CameraState(
 
     val activeMultiFrameCount: Int
         get() = when {
+            detailZoomEnabled -> DETAIL_ZOOM_FRAME_COUNT
             ultraHighResolutionEnabled -> normalizedUltraHighResolutionFrameCount
             isJpgMaxEnabled -> MultiFrameConfig.normalizeDenoiseFrameCount(
                 jpgMultiFrameDenoiseFrameCount
