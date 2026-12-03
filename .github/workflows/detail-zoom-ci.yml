@@ -1,0 +1,42 @@
+name: Detail Zoom CI
+
+on:
+  push:
+    branches: [detail-zoom]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compile and assemble default debug
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Amazon Corretto 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'corretto'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Compile default debug Kotlin
+        run: ./gradlew compileDefaultDebugKotlin --console=plain
+
+      - name: Assemble default debug APK
+        run: ./gradlew assembleDefaultDebug --console=plain
+
+      - name: Upload default debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: detail-zoom-debug-apk
+          path: app/build/outputs/apk/default/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
