@@ -12,6 +12,8 @@ android {
 
     defaultConfig {
         applicationId = "com.hinnka.mycamera"
+        // 细节变焦分支与正式安装共存: 生成 com.hinnka.mycamera.detail(.debug), 便于 A/B 对比与日志甄别。
+        applicationIdSuffix = ".detail"
         minSdk = 30
         targetSdk = 36
         versionCode = 174
