@@ -3935,6 +3935,13 @@ class Camera2Controller(private val context: Context) {
             abortDetailZoomCapture("preview session recreated")
             val detailZoomUseCase = if (ultraAttempt == null) detailZoomCaptureStreamUseCase() else null
             activeDetailZoomStreamUseCase = detailZoomUseCase
+            if (_state.value.detailZoomDebugLog) {
+                PLog.i(
+                    TAG,
+                    "Detail zoom stream use case=$detailZoomUseCase " +
+                        "support=${detailZoomPreviewUseCaseSupport()} captureMode=$captureMode",
+                )
+            }
             val outputConfigs = buildList {
                 add(createOutputConfiguration(surface))
                 companionSurface?.let { add(createOutputConfiguration(it)) }
@@ -8638,6 +8645,7 @@ class Camera2Controller(private val context: Context) {
 
     private fun captureAt(shutterElapsedNs: Long, onAccepted: ((Long) -> Unit)?) {
         val state = _state.value
+        logDetailZoomGate(state)
         if (state.captureMode != CaptureMode.PHOTO) return
         if (state.ultraHighResolutionEnabled != (ultraHighResolutionAttempt != null)) return
         ultraHighResolutionAttempt?.let { attempt ->
@@ -8752,6 +8760,45 @@ class Camera2Controller(private val context: Context) {
         } finally {
             cachedFrames.forEach(RawZslFrameCache.Frame::close)
         }
+    }
+
+    /**
+     * 设备对"预览流用途"的支持情况(与取帧开关无关, 只用于日志)。
+     */
+    private fun detailZoomPreviewUseCaseSupport(): String {
+        if (!isStreamUseCaseSupported) return "unsupported"
+        if (availableStreamUseCases.isEmpty()) return "pending (camera closed)"
+        val previewUseCase = CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW.toLong()
+        return if (availableStreamUseCases.contains(previewUseCase)) {
+            "supported($previewUseCase)"
+        } else {
+            "not advertised"
+        }
+    }
+
+    /**
+     * 打印细节变焦的判定输入, 便于核对某次拍摄为何走了既有链路。
+     *
+     * 由诊断开关驱动: 即使取帧开关为关也会输出, 因此可用于排查"开关未生效"这类问题。
+     */
+    private fun logDetailZoomGate(state: CameraState) {
+        if (!state.detailZoomDebugLog) return
+        val reader = imageReader
+        PLog.i(
+            TAG,
+            "Detail zoom gate v=1: enabled=${state.detailZoomEnabled} zoom=${state.zoomRatio} " +
+                "useCase=$activeDetailZoomStreamUseCase support=${detailZoomPreviewUseCaseSupport()} " +
+                "session=${captureSession != null} mode=${state.captureMode} " +
+                "multiEnabled=${state.isMultiFrameEnabled} multiFrames=${state.activeMultiFrameCount} " +
+                "live=${state.isLivePhotoEnabled} me=${state.useMultipleExposure} " +
+                "hdrComp=${state.useJpgMaxHdrComposition} burst=${state.burstCapturing} " +
+                "bracket=${state.hdrBracketCapturing} " +
+                "ae=${usesCameraAutoExposure(state) && state.isAutoExposure} flash=${state.flashMode} " +
+                "format=${reader?.imageFormat} raw=${reader?.let(::isRawCaptureReader)} " +
+                "ultra=${state.ultraHighResolutionEnabled || ultraHighResolutionAttempt != null} " +
+                "active=${detailZoomShot != null || detailZoomCollector.isActive} " +
+                "-> proceed=${shouldCaptureWithDetailZoom(state)}",
+        )
     }
 
     /**
@@ -10465,8 +10512,7 @@ class Camera2Controller(private val context: Context) {
 
         PLog.i(
             TAG,
-            "setDetailZoomEnabled: $enabled, streamUseCase=" +
-                (detailZoomCaptureStreamUseCase() ?: "unavailable")
+            "setDetailZoomEnabled: $enabled, previewStreamUseCase=${detailZoomPreviewUseCaseSupport()}",
         )
         _state.value = _state.value.copy(detailZoomEnabled = enabled)
 
