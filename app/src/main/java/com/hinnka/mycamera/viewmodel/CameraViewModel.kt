@@ -27,6 +27,7 @@ import com.hinnka.mycamera.data.ContentRepository
 import com.hinnka.mycamera.data.CaptureButtonStyle
 import com.hinnka.mycamera.data.CaptureSoundRepository
 import com.hinnka.mycamera.R
+import com.hinnka.mycamera.data.DetailZoomSettings
 import com.hinnka.mycamera.data.DevelopAnimationStyle
 import com.hinnka.mycamera.frame.FrameRenderer
 import com.hinnka.mycamera.data.PresetPackageManager
@@ -5623,11 +5624,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             val shouldAutoSave = settings.preferences.autoSaveAfterCapture
             val isRawStack = images.firstOrNull()?.format?.let(::isRawCaptureFormat) == true
             val userPrefs: UserPreferences? = settings.preferences
-            val sharpeningValue = resolveCaptureSharpening(
-                isRawCapture = isRawStack,
-                userPrefs = userPrefs,
-                isUltraHighResolution = captureInfo.isUltraHighResolutionRaw,
-            )
+            // 细节变焦的输入帧来自预览流(YUV): 不做超分, 也不叠加额外降噪(非 RAW 的降噪本就为 0),
+            // 锐化与 JPEG 质量改用细节变焦的专用设置。
+            val isDetailZoomCapture = settings.state.detailZoomEnabled && !isRawStack &&
+                !captureInfo.isUltraHighResolutionRaw
+            val sharpeningValue = if (isDetailZoomCapture) {
+                RawSharpeningDefaults.normalize(
+                    userPrefs?.detailZoomSharpening ?: DetailZoomSettings.DEFAULT_SHARPENING
+                )
+            } else {
+                resolveCaptureSharpening(
+                    isRawCapture = isRawStack,
+                    userPrefs = userPrefs,
+                    isUltraHighResolution = captureInfo.isUltraHighResolutionRaw,
+                )
+            }
             val denoiseStrengths = resolveCaptureDenoiseStrengths(
                 isRawCapture = isRawStack,
                 isMergedCapture = true,
@@ -5636,7 +5647,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             )
             val noiseReductionValue = denoiseStrengths.editableLuma
             val chromaNoiseReductionValue = denoiseStrengths.editableChroma
-            val photoQualityValue = settings.preferences.photoQuality
+            val photoQualityValue = if (isDetailZoomCapture) {
+                DetailZoomSettings.JPEG_QUALITY
+            } else {
+                settings.preferences.photoQuality
+            }
             val droModeString = settings.preferences.droMode
             val currentCameraId = settings.cameraId
 
@@ -5672,6 +5687,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 MgcMergeMethod.SPATIAL_BAYER
             }
             val superResScale = when {
+                // 细节变焦保持 1:1 输出(不裁切、不重采样), 由堆栈本身提供细节。
+                isDetailZoomCapture -> 1f
                 captureInfo.isUltraHighResolutionRaw -> 1f
                 isRawStack && settings.preferences.useRawMax && rawSpatialOutputMode == MgcSpatialOutputMode.RGB ->
                     settings.state.multiFrameOutputScale
@@ -5684,6 +5701,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             val useSuperRes = superResScale > MultiFrameConfig.MIN_OUTPUT_SCALE
+            if (isDetailZoomCapture && settings.state.detailZoomDebugLog) {
+                PLog.i(
+                    TAG,
+                    "Detail zoom stack: frames=${images.size} zoom=${settings.state.zoomRatio} " +
+                        "streamUseCase=preview outputScale=$superResScale sharpening=$sharpeningValue " +
+                        "denoise=${noiseReductionValue}/${chromaNoiseReductionValue} " +
+                        "jpegQuality=$photoQualityValue " +
+                        "iso=${captureResult?.get(CaptureResult.SENSOR_SENSITIVITY)} " +
+                        "exposureNs=${captureResult?.get(CaptureResult.SENSOR_EXPOSURE_TIME)} " +
+                        "aeMode=${captureResult?.get(CaptureResult.CONTROL_AE_MODE)} " +
+                        "aeState=${captureResult?.get(CaptureResult.CONTROL_AE_STATE)} " +
+                        "lensState=${captureResult?.get(CaptureResult.LENS_STATE)} " +
+                        "frame=${images.firstOrNull()?.let { "${it.width}x${it.height}" }}",
+                )
+            }
             if (isRawStack) {
                 PLog.i(
                     TAG,

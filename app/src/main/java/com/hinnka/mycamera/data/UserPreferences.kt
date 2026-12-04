@@ -967,4 +967,7 @@ object DetailZoomSettings {
     const val MAX_SHARPENING = 2f
     /** 默认锐化强度:引擎默认强度的一半。 */
     const val DEFAULT_SHARPENING = 0.5f
+
+    /** 细节变焦输出 JPEG 质量: 高于常规值以保留堆栈后的细微纹理。 */
+    const val JPEG_QUALITY = 95
 }
