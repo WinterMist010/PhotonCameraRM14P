@@ -769,6 +769,19 @@ class Camera2Controller(private val context: Context) {
 
     private var nextPhotoCaptureId = 0L
     private var activePhotoCapture: PhotoCaptureContext? = null
+
+    // 细节变焦: 从重复请求取帧的采集器(帧数固定, 状态全部位于相机 Handler 线程)。
+    private val detailZoomCollector = DetailZoomFrameCollector(
+        frameCount = CameraState.DETAIL_ZOOM_FRAME_COUNT,
+        settleFrameCount = DetailZoomCaptureConfig.SETTLE_FRAME_COUNT,
+        trackImage = { image -> trackImage(image) },
+    )
+    private var detailZoomShot: PhotoCaptureContext? = null
+    private var detailZoomTimeout: Runnable? = null
+    // 采集期间照片 reader 的帧全部交给采集器; 结束后恢复常规图像路由。
+    private var detailZoomFrameRouting = false
+    // 当前会话照片流实际使用的细节变焦用途(null 表示未启用或设备不支持)。
+    private var activeDetailZoomStreamUseCase: Long? = null
     private var pendingContinuousBurstCapture: PhotoCaptureContext? = null
     private val photoCaptures = mutableMapOf<Long, PhotoCaptureContext>()
     private val photoCaptureByTimestamp = mutableMapOf<Long, PhotoCaptureContext>()
@@ -1569,6 +1582,11 @@ class Camera2Controller(private val context: Context) {
             result: TotalCaptureResult
         ) {
             super.onCaptureCompleted(session, request, result)
+
+            if (detailZoomFrameRouting && session === captureSession) {
+                // 细节变焦取帧: 重复请求的结果为采集帧提供逐帧元数据。
+                detailZoomCollector.onCaptureResult(result)
+            }
 
             if (session === captureSession) {
                 val physicalCameraId = activeOutputPhysicalCameraId
@@ -2558,6 +2576,9 @@ class Camera2Controller(private val context: Context) {
 
     private fun clearCameraSessionState(reason: String, closeImageReader: Boolean = true) {
         cameraHandler?.removeCallbacks(applyRawCaptureOutput)
+        // 会话清理会释放照片流, 取帧状态与其用途标记都必须作废。
+        cancelDetailZoomCapture("session cleared: $reason")
+        activeDetailZoomStreamUseCase = null
         burstCapturing = false
         _state.update { it.copy(burstCapturing = false) }
         photoCaptures.values.toList().forEach {
@@ -3540,6 +3561,15 @@ class Camera2Controller(private val context: Context) {
         reader.setOnImageAvailableListener({ source ->
             if (source !== imageReader && source !== ultraHighResolutionPreviewReader) return@setOnImageAvailableListener
             try {
+                if (detailZoomFrameRouting && source === imageReader) {
+                    // 细节变焦取帧: 帧的所有权交给采集器, 不进入常规拍照缓冲。
+                    while (canAcquireImage("Detail zoom frame")) {
+                        val frame = source.acquireNextImage() ?: break
+                        detailZoomCollector.onDeliveredImage(frame)
+                        if (!detailZoomFrameRouting) break
+                    }
+                    return@setOnImageAvailableListener
+                }
                 val sharedRaw = isRawCaptureReader(source) && !ultraHighResolutionStill
                 while ((!ultraHighResolutionStill || acquiredUltraHighResolutionStills.get() < source.maxImages) &&
                     canAcquireImage("Too many open images")
@@ -3901,6 +3931,10 @@ class Camera2Controller(private val context: Context) {
                 "Creating preview session: readerFormat=${imageFormatToString(readerFormat)}, " +
                         "isP010Supported=$isP010Supported"
             )
+            // 会话重建会丢弃照片流的用途配置, 正在进行的取帧必须先结束。
+            abortDetailZoomCapture("preview session recreated")
+            val detailZoomUseCase = if (ultraAttempt == null) detailZoomCaptureStreamUseCase() else null
+            activeDetailZoomStreamUseCase = detailZoomUseCase
             val outputConfigs = buildList {
                 add(createOutputConfiguration(surface))
                 companionSurface?.let { add(createOutputConfiguration(it)) }
@@ -3909,7 +3943,7 @@ class Camera2Controller(private val context: Context) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             // 专用 Ultra 会话的用途配置优先; 否则按细节变焦开关决定照片流用途。
                             val streamUseCase = ultraAttempt?.profile?.captureStreamUseCase
-                                ?: detailZoomCaptureStreamUseCase()
+                                ?: detailZoomUseCase
                             streamUseCase?.let(::setStreamUseCase)
                         }
                     })
@@ -8688,6 +8722,12 @@ class Camera2Controller(private val context: Context) {
                 return
             }
 
+            if (shouldCaptureWithDetailZoom(state) && startDetailZoomCapture(reader, shot)) {
+                // 细节变焦已接管本次拍摄, 不再提交独立的静态拍摄请求。
+                lastCaptureResult = null
+                return
+            }
+
             val baseExposureResult = lastCaptureResult
             // 关键修复：每次拍照前重置拍摄结果
             lastCaptureResult = null
@@ -8712,6 +8752,182 @@ class Camera2Controller(private val context: Context) {
         } finally {
             cachedFrames.forEach(RawZslFrameCache.Frame::close)
         }
+    }
+
+    /**
+     * 细节变焦取帧的启用条件; 任一条件不满足都回退到既有拍摄路径。
+     */
+    private fun shouldCaptureWithDetailZoom(state: CameraState): Boolean {
+        if (!state.detailZoomEnabled) return false
+        // 会话必须真的把照片流配置为预览用途, 否则不引入任何行为变化。
+        if (activeDetailZoomStreamUseCase == null) return false
+        if (captureSession == null) return false
+        if (state.captureMode != CaptureMode.PHOTO) return false
+        if (state.zoomRatio < DetailZoomCaptureConfig.MIN_ZOOM_RATIO) return false
+        if (state.ultraHighResolutionEnabled || ultraHighResolutionAttempt != null) return false
+        if (state.isLivePhotoEnabled) return false
+        if (state.useMultipleExposure) return false
+        if (state.isHdrPlusBracketExposureEnabled || state.useJpgMaxHdrComposition) return false
+        if (state.burstCapturing || state.hdrBracketCapturing) return false
+        if (!usesCameraAutoExposure(state) || !state.isAutoExposure) return false
+        if (state.flashMode != CameraMetadata.FLASH_MODE_OFF) return false
+        val reader = imageReader ?: return false
+        // 取帧依赖 YUV 预览流; RAW 输出仍走既有链路。
+        if (reader.imageFormat != ImageFormat.YUV_420_888 || isRawCaptureReader(reader)) return false
+        return detailZoomShot == null && !detailZoomCollector.isActive
+    }
+
+    /**
+     * 细节变焦: 把照片 reader 挂到保留的重复请求上取帧, 不提交独立的静态拍摄请求。
+     *
+     * 返回 false 表示本次未接管(帧数与采集器不一致), 调用方继续既有拍摄路径。
+     */
+    private fun startDetailZoomCapture(reader: ImageReader, shot: PhotoCaptureContext): Boolean {
+        if (shot.freshFrameCount != CameraState.DETAIL_ZOOM_FRAME_COUNT) {
+            PLog.w(TAG, "Detail zoom skipped: fresh frames=${shot.freshFrameCount}")
+            return false
+        }
+        val session = captureSession
+        val builder = previewRequestBuilder
+        if (session == null || builder == null) {
+            PLog.e(TAG, "Detail zoom capture rejected: capture session unavailable")
+            failPhotoCapture(shot, "detail zoom session unavailable")
+            finishPhotoCaptureSequence(shot, successful = false)
+            return true
+        }
+        try {
+            // 只增加照片 reader 这一个目标; 其余参数完全沿用预览请求(模板 TEMPLATE_PREVIEW)。
+            builder.addTarget(reader.surface)
+            val request = builder.build()
+            logDetailZoomRequest(request)
+            session.setRepeatingRequest(request, previewCallback, cameraHandler)
+        } catch (e: Exception) {
+            builder.removeTarget(reader.surface)
+            PLog.e(TAG, "Failed to start detail zoom capture", e)
+            failPhotoCapture(shot, "detail zoom request rejected")
+            finishPhotoCaptureSequence(shot, successful = false)
+            return true
+        }
+        detailZoomShot = shot
+        detailZoomFrameRouting = true
+        PLog.i(
+            TAG,
+            "Detail zoom capture started: id=${shot.id} frames=${shot.freshFrameCount} " +
+                "settle=${DetailZoomCaptureConfig.SETTLE_FRAME_COUNT} zoom=${_state.value.zoomRatio}",
+        )
+        detailZoomCollector.onCollected = { frames -> onDetailZoomFramesCollected(shot, frames) }
+        detailZoomCollector.begin()
+        val timeout = Runnable { abortDetailZoomCapture("capture timed out") }
+        detailZoomTimeout = timeout
+        cameraHandler?.postDelayed(timeout, DetailZoomCaptureConfig.CAPTURE_TIMEOUT_MS)
+        return true
+    }
+
+    /**
+     * 采帧完成: 逐帧登记时间戳后交给既有成片链路(合并/写盘沿用原实现)。
+     */
+    private fun onDetailZoomFramesCollected(shot: PhotoCaptureContext, frames: List<DetailZoomFrame>) {
+        if (detailZoomShot !== shot) {
+            frames.forEach { it.image.close() }
+            return
+        }
+        detailZoomShot = null
+        cancelDetailZoomTimeout()
+        restorePreviewAfterDetailZoom()
+        if (shot.failed || shot.delivered || shot.sequenceCompleted) {
+            frames.forEach { it.image.close() }
+            return
+        }
+        var index = 0
+        while (index < frames.size && !shot.failed) {
+            val frame = frames[index]
+            val timestamp = frame.image.timestamp
+            registerPhotoTimestamp(shot, timestamp)
+            accountAcquiredPhotoImage(shot, timestamp)
+            processAndTriggerCapture(frame.image, frame.result, shot)
+            index++
+        }
+        if (shot.failed) {
+            // 处理失败的那一帧已由 processAndTriggerCapture 关闭, 这里只关闭尚未处理的帧。
+            for (remaining in index until frames.size) frames[remaining].image.close()
+            PLog.w(TAG, "Detail zoom frame joining aborted: id=${shot.id}")
+            finishPhotoCaptureSequence(shot, successful = false)
+            return
+        }
+        shot.animationCaptureResult = frames.first().result
+        PLog.i(TAG, "Detail zoom frames collected: id=${shot.id} frames=$index")
+        finishPhotoCaptureSequence(shot, successful = true)
+    }
+
+    /**
+     * 结束取帧路由: 从预览请求中移除照片目标并恢复重复请求。
+     */
+    private fun restorePreviewAfterDetailZoom() {
+        if (!detailZoomFrameRouting) return
+        try {
+            val builder = previewRequestBuilder ?: return
+            val reader = imageReader ?: return
+            builder.removeTarget(reader.surface)
+            val session = captureSession ?: return
+            session.setRepeatingRequest(builder.build(), previewCallback, cameraHandler)
+        } catch (e: Exception) {
+            PLog.w(TAG, "Failed to restore preview request after detail zoom", e)
+        } finally {
+            detailZoomFrameRouting = false
+        }
+    }
+
+    /**
+     * 中止正在进行或已排队的取帧, 并让该次拍摄走既有失败路径。
+     * 未占用取帧时无副作用, 因此可在预览复位/会话失效处直接调用。
+     */
+    private fun abortDetailZoomCapture(reason: String) {
+        val shot = detailZoomShot
+        detailZoomShot = null
+        cancelDetailZoomTimeout()
+        detailZoomCollector.cancel()
+        // 采集器已停止, 恢复重复请求期间到达的残余帧会被直接关闭。
+        restorePreviewAfterDetailZoom()
+        if (shot == null) return
+        PLog.w(TAG, "Detail zoom capture aborted: id=${shot.id} reason=$reason")
+        failPhotoCapture(shot, "detail zoom capture aborted: $reason")
+        finishPhotoCaptureSequence(shot, successful = false)
+    }
+
+    /** 只释放取帧状态, 不改动拍摄上下文(会话清理路径由既有循环统一失败拍摄)。 */
+    private fun cancelDetailZoomCapture(reason: String) {
+        val wasActive = detailZoomShot != null || detailZoomCollector.isActive || detailZoomFrameRouting
+        detailZoomTimeout?.let { cameraHandler?.removeCallbacks(it) }
+        detailZoomTimeout = null
+        detailZoomShot = null
+        detailZoomCollector.cancel()
+        detailZoomFrameRouting = false
+        if (wasActive) PLog.d(TAG, "Detail zoom routing cancelled: $reason")
+    }
+
+    private fun cancelDetailZoomTimeout() {
+        detailZoomTimeout?.let { cameraHandler?.removeCallbacks(it) }
+        detailZoomTimeout = null
+    }
+
+    /**
+     * 记录本次取帧请求的关键参数, 便于核对取帧确实使用了预览质量模式(不修改任何请求参数)。
+     */
+    private fun logDetailZoomRequest(request: CaptureRequest) {
+        if (!_state.value.detailZoomDebugLog) return
+        PLog.i(
+            TAG,
+            "Detail zoom request: template=PREVIEW useCase=$activeDetailZoomStreamUseCase " +
+                "zoom=${request.get(CaptureRequest.CONTROL_ZOOM_RATIO)} " +
+                "nr=${request.get(CaptureRequest.NOISE_REDUCTION_MODE)} " +
+                "edge=${request.get(CaptureRequest.EDGE_MODE)} " +
+                "tonemap=${request.get(CaptureRequest.TONEMAP_MODE)} " +
+                "hotPixel=${request.get(CaptureRequest.HOT_PIXEL_MODE)} " +
+                "distortion=${request.get(CaptureRequest.DISTORTION_CORRECTION_MODE)} " +
+                "captureIntent=${request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)} " +
+                "zsl=${request.get(CaptureRequest.CONTROL_ENABLE_ZSL)} " +
+                "flash=${request.get(CaptureRequest.FLASH_MODE)}",
+        )
     }
 
     private fun performHdrBracketCapture(
@@ -9537,6 +9753,8 @@ class Camera2Controller(private val context: Context) {
     }
 
     private fun resetPreviewAfterCapture(keepLivePhotoCapture: Boolean = false) {
+        // 预览复位会移除照片流目标, 正在进行的取帧必须先结束(取帧自身复位时为空操作)。
+        abortDetailZoomCapture("preview reset after capture")
         pendingContinuousBurstCapture?.let {
             failPhotoCapture(it, "continuous burst preparation cancelled")
         }
@@ -9954,6 +10172,7 @@ class Camera2Controller(private val context: Context) {
             // Release burst preparation without submitting requests to the retired session.
             resetPreviewAfterCapture()
         }
+        abortDetailZoomCapture("capture session invalidated: $reason")
         PLog.d(TAG, "Capture session invalidated: $reason")
     }
 
@@ -10223,6 +10442,11 @@ class Camera2Controller(private val context: Context) {
 
     fun setUseP3ColorSpace(enabled: Boolean) {
         _state.value = _state.value.copy(useP3ColorSpace = enabled)
+    }
+
+    /** 设置细节变焦诊断日志开关(只影响日志, 不改变拍摄行为)。 */
+    fun setDetailZoomDebugLog(enabled: Boolean) {
+        _state.value = _state.value.copy(detailZoomDebugLog = enabled)
     }
 
     /**

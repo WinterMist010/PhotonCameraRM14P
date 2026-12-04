@@ -389,6 +389,7 @@ data class CameraState(
     val multiFrameOutputScale: Float? = null,
     // 细节变焦: 照片流使用预览流用途, 并按固定帧数堆栈输出。
     val detailZoomEnabled: Boolean = false,
+    val detailZoomDebugLog: Boolean = false,
     val jpgMultiFrameDenoiseFrameCount: Int = MultiFrameConfig.DEFAULT_DENOISE_FRAME_COUNT,
     val hdrPlusFrameCount: Int = MultiFrameConfig.DEFAULT_HDR_PLUS_FRAME_COUNT,
     val hdrPlusMergeMode: MgcRawMaxMode = MgcRawMaxMode.DEFAULT,
