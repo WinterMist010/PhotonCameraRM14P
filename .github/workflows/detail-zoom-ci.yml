@@ -12,6 +12,8 @@ jobs:
   build:
     name: Compile and assemble default debug
     runs-on: ubuntu-latest
+    # 上界守卫: 正常编译+打包约 8 分钟, 依赖解析偶发挂起时不应无限期占住 runner。
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
