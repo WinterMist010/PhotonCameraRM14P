@@ -1032,7 +1032,7 @@
     <string name="settings_detail_zoom">Detail Zoom</string>
     <string name="settings_detail_zoom_description">Experimental. Keeps the photo stream on the preview stream use case and stacks 8 frames per shot, so zoomed photos keep more fine detail. Capture is slower and photos are noisier before stacking.</string>
     <string name="settings_detail_zoom_sharpening">Detail Zoom Sharpening</string>
-    <string name="settings_detail_zoom_sharpening_description">Sharpening strength applied to Detail Zoom photos. 100% is the default engine strength, 0% disables sharpening.</string>
+    <string name="settings_detail_zoom_sharpening_description" formatted="false">Sharpening strength applied to Detail Zoom photos. 100% is the default engine strength, 0% disables sharpening.</string>
     <string name="settings_detail_zoom_sharpening_value">%1$d%%</string>
     <string name="settings_detail_zoom_debug_log">Detail Zoom Diagnostics</string>
     <string name="settings_detail_zoom_debug_log_description">Write Detail Zoom capture details (stream use case, zoom, request quality modes, frame count, ISO and exposure time) to the app log.</string>

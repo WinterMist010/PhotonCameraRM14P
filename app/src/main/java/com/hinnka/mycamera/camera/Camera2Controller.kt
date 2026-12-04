@@ -4373,8 +4373,9 @@ class Camera2Controller(private val context: Context) {
      */
     private fun detailZoomCaptureStreamUseCase(): Long? {
         if (!_state.value.detailZoomEnabled || !isStreamUseCaseSupported) return null
-        return CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW
-            .takeIf { availableStreamUseCases.contains(it) }
+        // SDK 中该用途常量为 Int, 而可用用途列表与 OutputConfiguration.setStreamUseCase 均为 Long。
+        val previewUseCase = CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW.toLong()
+        return previewUseCase.takeIf { availableStreamUseCases.contains(it) }
     }
 
     private fun applyInitialSessionParameters(

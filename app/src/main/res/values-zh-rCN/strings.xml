@@ -909,7 +909,7 @@
     <string name="settings_detail_zoom">细节变焦</string>
     <string name="settings_detail_zoom_description">实验性功能。照片流保持使用预览流的流用途,每次拍摄堆栈 8 帧,变焦拍摄可保留更多细节。拍摄更慢,堆栈前的单帧噪点更多。</string>
     <string name="settings_detail_zoom_sharpening">细节变焦锐化强度</string>
-    <string name="settings_detail_zoom_sharpening_description">应用于细节变焦照片的锐化强度。100% 为引擎默认强度,0% 关闭锐化。</string>
+    <string name="settings_detail_zoom_sharpening_description" formatted="false">应用于细节变焦照片的锐化强度。100% 为引擎默认强度,0% 关闭锐化。</string>
     <string name="settings_detail_zoom_sharpening_value">%1$d%%</string>
     <string name="settings_detail_zoom_debug_log">细节变焦诊断日志</string>
     <string name="settings_detail_zoom_debug_log_description">将细节变焦的采集信息(流用途、变焦、请求质量模式、帧数、ISO、曝光时间)写入应用日志。</string>
